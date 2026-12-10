@@ -131,7 +131,8 @@ fn track_from_file(path: &Path) -> Track {
 
 /// Every playable audio file under `dirs`, tagged where the file carries tags.
 pub(super) fn scan(dirs: &[PathBuf]) -> Vec<Track> {
-    const EXTS: [&str; 9] = ["mp3", "m4a", "aac", "flac", "ogg", "opus", "wav", "wma", "aiff"];
+    // Only what the decoder can actually open (no WMA decoder exists in Symphonia).
+    const EXTS: [&str; 9] = ["mp3", "m4a", "aac", "flac", "ogg", "opus", "wav", "aiff", "aif"];
     fn walk(dir: &Path, out: &mut Vec<Track>, depth: u32) {
         if depth > 6 || out.len() > 5000 {
             return;

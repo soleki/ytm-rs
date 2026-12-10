@@ -214,7 +214,10 @@ impl Shared {
         let total = data.len() as u64;
         let data = Bytes::from(data);
         // A saved song is AAC in an .m4a, or Opus: an .opus (Ogg), or WebM as YouTube sent it.
-        let opus = data.starts_with(b"OggS") || data.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]);
+        // An Ogg file is Opus only when its first pages say so: a listener's own .ogg
+        // files are usually Vorbis, which the Opus decoder cannot read.
+        let head = &data[..data.len().min(65_536)];
+        let opus = (data.starts_with(b"OggS") && head.windows(8).any(|w| w == b"OpusHead")) || data.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]);
         let shared = Self::new(total, duration_ms, loudness_db, opus, false);
         let n = shared.inner.lock().unwrap().blocks.len();
         let blocks: Vec<Option<Bytes>> = (0..n).map(|i| Some(data.slice(block_start(i) as usize..block_start(i + 1).min(total) as usize))).collect();
@@ -891,9 +894,12 @@ pub fn decoder(shared: Arc<Shared>, seekable: bool) -> anyhow::Result<TrackDecod
         // own files (Library › Local files) can be WAV, FLAC, Ogg or MP3, which the
         // MP4 demuxer cannot read. The hint only picks the demuxer; contents decide.
         match first.as_deref() {
-            Some(b) if b.starts_with(b"RIFF") && b.len() > 12 && &b[8..12] == b"WAVE" => builder.with_seekable(false).with_hint("wav"),
-            Some(b) if b.starts_with(b"fLaC") => builder.with_seekable(false).with_hint("flac"),
-            Some(b) if b.starts_with(b"OggS") => builder.with_seekable(false).with_hint("ogg"),
+            Some(b) if b.starts_with(b"RIFF") && b.len() > 12 && &b[8..12] == b"WAVE" => builder.with_hint("wav"),
+            Some(b) if b.starts_with(b"fLaC") => builder.with_hint("flac"),
+            Some(b) if b.starts_with(b"OggS") => builder.with_hint("ogg"),
+            Some(b) if b.starts_with(b"FORM") && b.len() > 12 && (&b[8..12] == b"AIFF" || &b[8..12] == b"AIFC") => builder.with_hint("aiff"),
+            // ADTS: 12 sync bits and zero layer bits, where an MP3 frame sync is 11 bits.
+            Some(b) if b.len() > 1 && b[0] == 0xFF && b[1] & 0xF6 == 0xF0 => builder.with_hint("aac"),
             Some(b) if b.starts_with(b"ID3") || (b.len() > 1 && b[0] == 0xFF && b[1] & 0xE0 == 0xE0) => builder.with_hint("mp3"),
             _ => builder.with_mime_type("audio/mp4").with_hint("m4a"),
         }
@@ -1573,6 +1579,40 @@ mod tests {
         let trimmed: Vec<f32> = super::Mp4Trim::new(src, Some(parsed)).collect();
         assert_eq!(trimmed.len(), 100 * 2);
         assert!(trimmed.iter().all(|&s| s == 1.0));
+    }
+
+    /// A listener's own WAV file (Library › Local files) goes through `from_bytes` like a
+    /// saved download: the decoder must sniff RIFF, not force the MP4 demuxer, and seek.
+    #[test]
+    fn wav_from_bytes_decodes_and_seeks() {
+        let mut wav = Vec::new();
+        let frames: u32 = 800;
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + frames * 2).to_le_bytes());
+        wav.extend_from_slice(b"WAVE");
+        wav.extend_from_slice(b"fmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        wav.extend_from_slice(&1u16.to_le_bytes()); // mono
+        wav.extend_from_slice(&8_000u32.to_le_bytes());
+        wav.extend_from_slice(&16_000u32.to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&(frames * 2).to_le_bytes());
+        for _ in 0..frames {
+            wav.extend_from_slice(&1000i16.to_le_bytes());
+        }
+        let shared = super::Shared::from_bytes(wav, 100, None);
+        assert!(!shared.opus);
+        let mut d = super::decoder(shared.clone(), true).unwrap();
+        assert_eq!(d.channels().get(), 1);
+        assert_eq!(d.sample_rate().get(), 8_000);
+        assert_eq!(d.by_ref().count(), frames as usize);
+        let mut d = super::decoder(shared, true).unwrap();
+        d.try_seek(Duration::from_millis(50)).unwrap();
+        let left = d.count();
+        assert!((left as i64 - 400).abs() <= 2, "seek left {left} samples, want ~400");
     }
 
     /// A real podcast's newest episode played the way an RSS episode is: found past its
