@@ -48,6 +48,7 @@ pub use titlebar::{custom as custom_titlebar, init as init_titlebar, inset as ti
 #[cfg(target_os = "macos")]
 pub use titlebar::set_view as set_titlebar_view;
 mod transfer;
+mod wrapped;
 mod recognize;
 mod undo;
 mod vector;
@@ -95,6 +96,8 @@ pub enum Page {
     Transfer,
     /// Listen together.
     Jam,
+    /// Listening stats recorded on this device.
+    Wrapped,
 }
 
 #[derive(Clone, Copy, PartialEq, Hash, Debug)]
@@ -621,6 +624,9 @@ pub struct App {
     /// When the library was last requested; the sidebar spinner gives up after a while.
     library_requested: std::time::Instant,
     history: Option<Vec<Track>>,
+    /// Listening stats recorded on this device, and the full-backup file picked.
+    wrapped: wrapped::Recorder,
+    backup_file: Arc<std::sync::Mutex<Option<wrapped::BackupPicked>>>,
     uploads: Option<Vec<Track>>,
     /// Library › Downloads, read from the download index when the tab opens.
     downloads: Option<Vec<Track>>,
@@ -1252,6 +1258,8 @@ impl App {
             library: None,
             library_requested: std::time::Instant::now(),
             history: None,
+            wrapped: wrapped::Recorder::load(),
+            backup_file: Default::default(),
             uploads: None,
             downloads: None,
             downloads_seen: 0,
@@ -2192,6 +2200,7 @@ impl eframe::App for App {
         }
         self.sync_look();
         self.pump(ctx, now);
+        self.wrapped_tick();
         self.sync_sleep();
         self.sync_staged();
         // A sorted playlist that loads again in a while, for its new order.
@@ -2234,6 +2243,7 @@ impl eframe::App for App {
             self.upload_files(files);
         }
         self.settings_file_picked(ctx, frame);
+        self.backup_picked(ctx, frame);
         transfer::poll(self, ctx, now);
         let wayland = integrations::is_wayland(frame);
         // Opened again, or a link, before a launch at sign-in has hidden itself: it stays out.

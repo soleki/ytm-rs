@@ -10,6 +10,7 @@ nav-albums = Albums
 nav-artists = Artists
 nav-podcasts = Podcasts
 nav-history = History
+nav-wrapped = Wrapped
 nav-uploads = Uploads
 nav-listen-together = Listen together
 nav-expand-sidebar = Expand sidebar

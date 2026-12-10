@@ -31,3 +31,32 @@ comment-reply-count = Replies ({ $count })
 comment-new-reply = Add a reply…
 comment-sign-in-reply = Sign in to reply
 comment-post = Post
+
+# Wrapped listening stats, recorded on this device.
+wrapped-title = Your Wrapped
+wrapped-sub = Listening stats recorded on this device.
+wrapped-empty = Nothing recorded yet. Play some songs and your stats will show up here.
+wrapped-total-time = Listening time
+wrapped-plays = Plays
+wrapped-finished = Finished
+wrapped-skipped = Skipped
+wrapped-top-tracks = Top tracks
+wrapped-top-artists = Top artists
+wrapped-by-hour = Listening by hour (UTC)
+wrapped-share = Copy summary
+wrapped-copied = Summary copied.
+wrapped-clear = Clear stats
+wrapped-cleared = Stats cleared.
+wrapped-share-text = My ytm-rs Wrapped: { $hours }h { $mins }m listened, { $plays } plays. Top track: { $track }. Top artist: { $artist }.
+
+# Full backup: settings plus Wrapped history in one JSON file (Settings › Advanced).
+backup-title = Full backup
+backup-desc = One JSON file with your settings and Wrapped listening history, for another computer.
+backup-export = Export backup
+backup-import = Import backup
+backup-exported = Backup exported.
+backup-imported = Backup imported. Restarting to apply settings…
+backup-not-backup = That file isn't a Wave backup.
+backup-newer = That backup is from a newer version of the app.
+backup-unreadable = Couldn't read that backup file.
+backup-failed = Backup failed: { $error }

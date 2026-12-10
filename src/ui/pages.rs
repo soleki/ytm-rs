@@ -59,6 +59,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
             Page::Settings => {}
             Page::Transfer => super::transfer::page(app, ui, now),
             Page::Jam => super::jam::page(app, ui),
+            Page::Wrapped => super::wrapped::page(app, ui),
         }
         ui.add_space(40.0 + insets[1]);
     });
@@ -3821,6 +3822,15 @@ fn settings_advanced(app: &mut App, ui: &mut Ui) {
             }
             if pill(ui, tr!("settings-export-settings"), None, false).clicked() {
                 app.pick_settings_export(ui.ctx());
+            }
+        });
+        divider(ui);
+        setting_row(ui, tr!("backup-title"), Some(tr!("backup-desc")), |ui| {
+            if pill(ui, tr!("backup-import"), None, false).clicked() {
+                app.pick_backup_import(ui.ctx());
+            }
+            if pill(ui, tr!("backup-export"), None, false).clicked() {
+                app.pick_backup_export(ui.ctx());
             }
         });
     });
