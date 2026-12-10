@@ -28,6 +28,16 @@
   <img src="docs/readme/v2/hero.jpg" alt="ytm-rs playing Espresso by Sabrina Carpenter with synced lyrics in the Apple Music theme, in front of the Home page, with the mini player floating over both" width="100%">
 </p>
 
+## Wave fork
+
+This is a personal fork of ytm-rs by [soleki](https://github.com/soleki/ytm-rs), building on the GPL-3.0 upstream above. Added on top of upstream 0.4.1 (this fork is 0.4.2):
+
+- **Wrapped page** (sidebar): listening stats recorded on this device — total time, plays, finished/skipped, top tracks and artists, listening by hour, and a copyable summary. Works signed out; nothing leaves the computer unless you copy the summary.
+- **Full backup** (Settings › Advanced): one JSON file holding your settings plus Wrapped history, for moving to another computer.
+- **Updates from this fork**: the built-in updater checks `soleki/ytm-rs` releases instead of upstream. Portable builds update from `ytm-rs-portable-<version>.zip` release assets.
+
+Upstream project and issue tracker: https://github.com/grapedjuice/ytm-rs
+
 ## Why ytm-rs
 
 Most YouTube Music desktop apps are the website running in a hidden browser. ytm-rs draws everything itself, so it starts quickly, stays light and leaves your memory for everything else.
