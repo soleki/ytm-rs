@@ -43,7 +43,7 @@ fn storage_path() -> PathBuf {
     crate::data_dir().join("wrapped.json")
 }
 
-fn unix_now() -> i64 {
+pub(super) fn unix_now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
