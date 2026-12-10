@@ -1791,7 +1791,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
     });
     ui.add_space(12.0);
     // Downloads are on this computer; the rest is the account's.
-    if !app.logged_in && tab != LibTab::Downloads {
+    if !app.logged_in && tab != LibTab::Downloads && tab != LibTab::LocalFiles && tab != LibTab::LocalPlaylists {
         ui.add_space(10.0);
         widgets::note(ui, crate::tr!("nav-library-sign-in"), egui::TextStyle::Body.resolve(ui.style()), theme::text_dim());
         ui.add_space(12.0);
@@ -1912,6 +1912,110 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
             }
             list(ui, &rows, &app.liked, songs, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album_artists: &[] }, &mut app.actions);
         }
+        LibTab::LocalFiles => {
+            if app.local_tracks.is_none() {
+                app.local_tracks = Some(super::local::scan(&app.local_dirs));
+            }
+            let Some(songs) = &app.local_tracks else { return };
+            let mut rescan = false;
+            ui.horizontal(|ui| {
+                if !songs.is_empty() {
+                    if pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), true).clicked() {
+                        app.actions.push(play_all(&app.find, &app.page, songs));
+                    }
+                    if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
+                        app.actions.push(Action::Shuffle(songs.clone()));
+                    }
+                    select_pill(ui, &mut app.selection, &app.page);
+                    find_box_right(ui, &mut app.find, &mut app.selection, &app.page, songs);
+                }
+                if pill(ui, crate::tr!("local-rescan"), None, false).clicked() {
+                    rescan = true;
+                }
+            });
+            ui.add_space(6.0);
+            ui.label(RichText::new(crate::tr!("local-files-note")).font(theme::regular(13.0)).color(theme::text_dim()));
+            ui.add_space(12.0);
+            if songs.is_empty() {
+                ui.add_space(20.0);
+                ui.label(RichText::new(crate::tr!("local-files-empty")).color(theme::text_dim()));
+            } else {
+                list(ui, &rows, &app.liked, songs, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album_artists: &[] }, &mut app.actions);
+            }
+            if rescan {
+                app.local_tracks = Some(super::local::scan(&app.local_dirs));
+            }
+        }
+        LibTab::LocalPlaylists => {
+            if let Some(id) = app.local_selected.clone() {
+                let Some(lp) = app.local_playlists.list.iter().find(|p| p.id == id).cloned() else {
+                    app.local_selected = None;
+                    return;
+                };
+                ui.horizontal(|ui| {
+                    if pill(ui, crate::tr!("local-back"), None, false).clicked() {
+                        app.local_selected = None;
+                    }
+                    if !lp.tracks.is_empty() {
+                        if pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), true).clicked() {
+                            app.actions.push(play_all(&app.find, &app.page, &lp.tracks));
+                        }
+                        if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
+                            app.actions.push(Action::Shuffle(lp.tracks.clone()));
+                        }
+                        if pill(ui, crate::tr!("local-delete-playlist"), Some(icon::TRASH_2), false).clicked() {
+                            app.local_delete(&id);
+                        }
+                        select_pill(ui, &mut app.selection, &app.page);
+                        find_box_right(ui, &mut app.find, &mut app.selection, &app.page, &lp.tracks);
+                    }
+                });
+                ui.add_space(10.0);
+                ui.label(RichText::new(lp.name.clone()).font(theme::bold(26.0)).color(theme::text()));
+                ui.label(RichText::new(crate::tr!("local-count", count = lp.tracks.len())).font(theme::regular(13.5)).color(theme::text_dim()));
+                ui.add_space(12.0);
+                if lp.tracks.is_empty() {
+                    ui.add_space(20.0);
+                    ui.label(RichText::new(crate::tr!("local-playlist-empty")).color(theme::text_dim()));
+                } else {
+                    list(ui, &rows, &app.liked, &lp.tracks, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album_artists: &[] }, &mut app.actions);
+                }
+            } else {
+                ui.horizontal(|ui| {
+                    let name_resp = ui.add(egui::TextEdit::singleline(&mut app.local_new_name).hint_text(crate::tr!("local-new-name")).desired_width(280.0));
+                    let enter = name_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if pill(ui, crate::tr!("local-create"), Some(icon::LIST_PLUS), true).clicked() || enter {
+                        let name = app.local_new_name.trim().to_owned();
+                        if !name.is_empty() {
+                            let new_id = app.local_create(&name, &[]);
+                            app.local_new_name.clear();
+                            app.local_selected = Some(new_id);
+                        }
+                    }
+                });
+                ui.add_space(14.0);
+                if app.local_playlists.list.is_empty() {
+                    ui.label(RichText::new(crate::tr!("local-playlists-empty")).color(theme::text_dim()));
+                }
+                for lp in app.local_playlists.list.clone() {
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new(lp.name.clone()).font(theme::semibold(15.0)).color(theme::text()));
+                            ui.label(RichText::new(crate::tr!("local-count", count = lp.tracks.len())).font(theme::regular(12.5)).color(theme::text_dim()));
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if pill(ui, crate::tr!("local-open"), None, false).clicked() {
+                                app.local_selected = Some(lp.id.clone());
+                            }
+                            if !lp.tracks.is_empty() && pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), true).clicked() {
+                                app.actions.push(play_all(&app.find, &app.page, &lp.tracks));
+                            }
+                        });
+                    });
+                    ui.add_space(8.0);
+                }
+            }
+        }
         // Liked Music, and the songs saved to the library: kept like any playlist.
         LibTab::Songs | LibTab::Saved => {
             let id = if tab == LibTab::Songs { super::LIKED_MUSIC } else { super::LIBRARY_SONGS };
@@ -1956,7 +2060,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 LibTab::Albums => &lib.albums,
                 LibTab::Artists => &lib.artists,
                 LibTab::Podcasts => &lib.podcasts,
-                LibTab::Songs | LibTab::Saved | LibTab::History | LibTab::Uploads | LibTab::Downloads => unreachable!(),
+                LibTab::Songs | LibTab::Saved | LibTab::History | LibTab::Uploads | LibTab::Downloads | LibTab::LocalFiles | LibTab::LocalPlaylists => unreachable!(),
             };
             let page = &app.page;
             ui.horizontal(|ui| {
@@ -2989,6 +3093,23 @@ fn settings_downloads(app: &mut App, ui: &mut Ui) {
             ui.add_space(6.0);
             if pill(ui, tr!("settings-open"), Some(icon::FOLDER_OPEN), false).clicked() {
                 crate::downloads::open_folder();
+            }
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-local-folders"), Some(tr!("settings-local-folders-desc")), |ui| {
+            let resp = ui.add(egui::TextEdit::multiline(&mut app.local_dirs_text).desired_width(340.0).desired_rows(3));
+            if resp.lost_focus() {
+                app.local_apply_dirs_text();
+            }
+            ui.add_space(6.0);
+            if pill(ui, tr!("settings-add-folder"), Some(icon::FOLDER_OPEN), false).clicked()
+                && let Some(dir) = super::picking(|| rfd::FileDialog::new().set_title(tr!("settings-add-folder")).pick_folder())
+            {
+                if !app.local_dirs_text.trim().is_empty() && !app.local_dirs_text.ends_with('\n') {
+                    app.local_dirs_text.push('\n');
+                }
+                app.local_dirs_text.push_str(&dir.display().to_string());
+                app.local_apply_dirs_text();
             }
         });
         divider(ui);

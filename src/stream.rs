@@ -881,9 +881,23 @@ pub fn decoder(shared: Arc<Shared>, seekable: bool) -> anyhow::Result<TrackDecod
     // AAC priming silence and ~5-20 ms of trailing padding on YouTube's fragmented MP4s
     // (itag 140/141, including uploads and downloads). Read `elst` from `moov` so `Mp4Trim`
     // trims both ends to exact sample boundaries.
-    let elst = if feed { None } else { reader.block_at(0).ok().and_then(|b| parse_mp4_elst(&b)) };
+    let first = reader.block_at(0).ok();
+    let elst = if feed { None } else { first.as_deref().and_then(parse_mp4_elst) };
     let builder = rodio::Decoder::builder().with_data(reader).with_byte_len(size).with_seekable(seekable || feed);
-    let builder = if feed { builder.with_coarse_seek(true).with_gapless(false) } else { builder.with_mime_type("audio/mp4").with_hint("m4a") };
+    let builder = if feed {
+        builder.with_coarse_seek(true).with_gapless(false)
+    } else {
+        // Sniff the container: streams and downloads are AAC-in-MP4, but a listener's
+        // own files (Library › Local files) can be WAV, FLAC, Ogg or MP3, which the
+        // MP4 demuxer cannot read. The hint only picks the demuxer; contents decide.
+        match first.as_deref() {
+            Some(b) if b.starts_with(b"RIFF") && b.len() > 12 && &b[8..12] == b"WAVE" => builder.with_seekable(false).with_hint("wav"),
+            Some(b) if b.starts_with(b"fLaC") => builder.with_seekable(false).with_hint("flac"),
+            Some(b) if b.starts_with(b"OggS") => builder.with_seekable(false).with_hint("ogg"),
+            Some(b) if b.starts_with(b"ID3") || (b.len() > 1 && b[0] == 0xFF && b[1] & 0xE0 == 0xE0) => builder.with_hint("mp3"),
+            _ => builder.with_mime_type("audio/mp4").with_hint("m4a"),
+        }
+    };
     let dec = builder.build()?;
     Ok(TrackDecoder::Aac(Mp4Trim::new(dec, elst)))
 }

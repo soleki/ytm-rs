@@ -20,6 +20,7 @@ mod hotkeys;
 mod integrations;
 mod jam;
 mod karaoke;
+mod local;
 mod lists;
 mod lyric_prefs;
 mod mini;
@@ -112,6 +113,10 @@ pub enum LibTab {
     Artists,
     /// Saved podcast shows (with Settings › Playback › Show podcasts on).
     Podcasts,
+    /// Audio files in the listener's own folders (`local-dirs.json`), played from disk.
+    LocalFiles,
+    /// Playlists made here, kept in `local-playlists.json` (no account needed).
+    LocalPlaylists,
     History,
     Uploads,
     /// Songs saved on this computer: played from their files, so offline and signed out too.
@@ -119,9 +124,9 @@ pub enum LibTab {
 }
 
 impl LibTab {
-    pub(super) const ALL: [Self; 9] = [
+    pub(super) const ALL: [Self; 11] = [
         Self::Playlists, Self::Saved, Self::Songs, Self::Albums, Self::Artists,
-        Self::Podcasts, Self::History, Self::Uploads, Self::Downloads,
+        Self::Podcasts, Self::LocalFiles, Self::LocalPlaylists, Self::History, Self::Uploads, Self::Downloads,
     ];
 
     pub(super) fn label(self) -> &'static str {
@@ -132,6 +137,8 @@ impl LibTab {
             Self::Albums => crate::tr!("nav-albums"),
             Self::Artists => crate::tr!("nav-artists"),
             Self::Podcasts => crate::tr!("nav-podcasts"),
+            Self::LocalFiles => crate::tr!("nav-local-files"),
+            Self::LocalPlaylists => crate::tr!("nav-local-playlists"),
             Self::History => crate::tr!("nav-history"),
             Self::Uploads => crate::tr!("nav-uploads"),
             Self::Downloads => crate::tr!("settings-downloads"),
@@ -185,7 +192,11 @@ fn start_choice(saved: &str) -> Page {
 fn start_page(choice: &Page, logged_in: bool, podcasts: bool) -> Page {
     match choice {
         Page::Library(LibTab::Podcasts) if !podcasts => Page::Home,
-        Page::Library(t) if !logged_in && *t != LibTab::Downloads => Page::Home,
+        Page::Library(t)
+            if !logged_in && *t != LibTab::Downloads && *t != LibTab::LocalFiles && *t != LibTab::LocalPlaylists =>
+        {
+            Page::Home
+        }
         p => p.clone(),
     }
 }
@@ -627,6 +638,14 @@ pub struct App {
     /// Listening stats recorded on this device, and the full-backup file picked.
     wrapped: wrapped::Recorder,
     backup_file: Arc<std::sync::Mutex<Option<wrapped::BackupPicked>>>,
+    /// Local music: folders scanned for Library › Local files, playlists made here,
+    /// and the Spotify search on the Transfer page.
+    local_dirs: Vec<std::path::PathBuf>,
+    local_dirs_text: String,
+    local_tracks: Option<Vec<Track>>,
+    local_playlists: local::Store,
+    local_selected: Option<String>,
+    local_new_name: String,
     uploads: Option<Vec<Track>>,
     /// Library › Downloads, read from the download index when the tab opens.
     downloads: Option<Vec<Track>>,
@@ -1260,6 +1279,12 @@ impl App {
             history: None,
             wrapped: wrapped::Recorder::load(),
             backup_file: Default::default(),
+            local_dirs: local::load_dirs(),
+            local_dirs_text: local::load_dirs_text(),
+            local_tracks: None,
+            local_playlists: local::Store::load(),
+            local_selected: None,
+            local_new_name: String::new(),
             uploads: None,
             downloads: None,
             downloads_seen: 0,

@@ -32,6 +32,28 @@ comment-new-reply = Add a reply…
 comment-sign-in-reply = Sign in to reply
 comment-post = Post
 
+# Local music: folders on this computer and playlists made here.
+local-files-note = Songs from folders on this computer, played from their files.
+local-files-empty = No music files found in these folders yet. Add a folder in Settings › Downloads.
+local-rescan = Rescan
+local-new-name = New playlist name
+local-create = Create
+local-create-local = Create local playlist instead
+local-created = Local playlist created.
+local-added = Added to { $playlist }.
+local-already = Already in that playlist.
+local-deleted = Playlist deleted.
+local-delete-playlist = Delete playlist
+local-open = Open
+local-back = Back
+local-count = { $count } tracks
+local-playlists-empty = No local playlists yet. Create one above, or add songs to it from a song's menu.
+local-playlist-empty = This playlist is empty. Add songs from a song's menu (Add to playlist).
+local-folders-saved = Local folders saved.
+settings-local-folders = Local music folders
+settings-local-folders-desc = Folders scanned for Library › Local files, one per line.
+settings-add-folder = Add folder…
+
 # Wrapped listening stats, recorded on this device.
 wrapped-title = Your Wrapped
 wrapped-sub = Listening stats recorded on this device.

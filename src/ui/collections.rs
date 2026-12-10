@@ -72,6 +72,22 @@ impl App {
     /// YouTube Music goes on listing it without them. With [`Duplicates::Ask`], YouTube
     /// Music adds none if it has some already, and the listener is asked (issue #339).
     pub(super) fn add_to_playlist(&mut self, playlist_id: String, tracks: &[Track], duplicates: Duplicates) {
+        if let Some(id) = playlist_id.strip_prefix("localpl_") {
+            let added = self.local_add(id, tracks);
+            let name = self
+                .local_playlists
+                .list
+                .iter()
+                .find(|p| p.id == id)
+                .map(|p| p.name.clone())
+                .unwrap_or_default();
+            if added > 0 {
+                self.toast(crate::tr!("local-added", playlist = name.as_str()));
+            } else {
+                self.toast(crate::tr!("local-already"));
+            }
+            return;
+        }
         self.lists.added(&playlist_id, tracks);
         self.sync_card_count(&playlist_id);
         // Kept downloaded: they're downloaded at once, as liked songs are. Turned on and not
@@ -88,6 +104,10 @@ impl App {
     /// out of YouTube Music's once the Undo is gone, as rows taken out on its page are.
     /// The playlist not kept here whole, or the song not in what's kept, it goes by the song.
     pub(super) fn untick(&mut self, id: String, track: &Track) {
+        if let Some(local_id) = id.strip_prefix("localpl_") {
+            self.local_remove(local_id, track);
+            return;
+        }
         let whole = self.lists.get(&id).is_some_and(|o| o.complete);
         let taken = match self.lists.collection_mut(&id).filter(|_| whole) {
             Some(c) => {

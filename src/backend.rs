@@ -2794,6 +2794,23 @@ impl Backend {
 
     /// The saved download, or a stream URL to download from.
     async fn find_stream(&self, video_id: &str) -> anyhow::Result<Found> {
+        // A song from the listener's own folders (Library › Local files): play its file.
+        if let Some(rel) = video_id.strip_prefix("local:") {
+            let path = std::path::PathBuf::from(rel);
+            let (data, duration_ms) = tokio::task::spawn_blocking(move || -> anyhow::Result<(Vec<u8>, u64)> {
+                let data = std::fs::read(&path)?;
+                let duration_ms = {
+                    use lofty::prelude::AudioFile as _;
+                    lofty::read_from_path(&path)
+                        .map(|t| t.properties().duration().as_millis() as u64)
+                        .unwrap_or(0)
+                };
+                Ok((data, duration_ms))
+            })
+            .await
+            .map_err(|e| anyhow::anyhow!("local file: {e}"))??;
+            return Ok(Found::Saved(Shared::from_bytes(data, duration_ms, None)));
+        }
         let id = video_id.to_owned();
         if let Some(shared) = tokio::task::spawn_blocking(move || crate::downloads::open(&id)).await? {
             return Ok(Found::Saved(shared));

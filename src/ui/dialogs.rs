@@ -205,7 +205,22 @@ impl App {
                         pages::divider(ui);
                         ui.add_space(6.0);
                         let changed = search_field(ui, query, 38.0);
-                        let cards = self.playlists_to_add_to(query);
+                        let mut cards = self.playlists_to_add_to(query);
+                        for lp in &self.local_playlists.list {
+                            if query.trim().is_empty()
+                                || lp.name.to_lowercase().contains(&query.trim().to_lowercase())
+                            {
+                                cards.push(crate::model::Card {
+                                    title: lp.name.clone(),
+                                    subtitle: crate::tr!("local-count", count = lp.tracks.len()),
+                                    thumbs: lp.tracks.first().map(|t| t.thumbs.clone()).unwrap_or_default(),
+                                    target: Target::Playlist(format!("localpl_{}", lp.id)),
+                                    round: false,
+                                    links: Vec::new(),
+                                    album: None,
+                                });
+                            }
+                        }
                         ui.add_space(6.0);
                         // A press that started before YouTube said which have the song was
                         // on a box that wasn't ticked yet: its release doesn't untick.
@@ -265,6 +280,12 @@ impl App {
                         ui.label(egui::RichText::new(crate::tr!("dialog-private-desc")).font(theme::regular(12.5)).color(theme::text_faint()));
                         ui.add_space(24.0);
                         let enter = name.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        if super::widgets::pill(ui, crate::tr!("local-create-local"), None, false).clicked()
+                            && !title.trim().is_empty()
+                        {
+                            self.local_create(title.trim(), tracks);
+                            done = true;
+                        }
                         let (ok, _, cancel) = dialog_buttons(ui, crate::tr!("ui-create"), None, !title.trim().is_empty(), accent);
                         if (ok || enter) && !title.trim().is_empty() {
                             self.backend.request(Req::CreatePlaylist { title: title.trim().to_owned(), video_ids: tracks.iter().map(|t| t.id.clone()).collect() });
