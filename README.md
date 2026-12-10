@@ -30,10 +30,10 @@
 
 ## Wave fork
 
-This is a personal fork of ytm-rs by [soleki](https://github.com/soleki/ytm-rs), building on the GPL-3.0 upstream above. Added on top of upstream 0.4.1 (this fork is 0.4.3):
+This is a personal fork of ytm-rs by [soleki](https://github.com/soleki/ytm-rs), building on the GPL-3.0 upstream above. Added on top of upstream 0.4.1 (this fork is 0.4.4):
 
 - **Wrapped page** (sidebar): listening stats recorded on this device — total time, plays, finished/skipped, top tracks and artists, listening by hour, and a copyable summary. Works signed out; nothing leaves the computer unless you copy the summary.
-- **Local files** (Library › Local files): folders of your own audio (choose them in Settings › Downloads), tagged and played from disk, no account needed. MP3 and faststart M4A play; WAV/FLAC currently run into an upstream decoder seek bug and are skipped.
+- **Local files** (Library › Local files): folders of your own audio (choose them in Settings › Downloads), tagged and played from disk, no account needed. MP3, M4A, WAV, FLAC, Ogg Vorbis/Opus, AIFF and AAC files play.
 - **Local playlists** (Library › Local playlists): playlists made here, stored on this computer. Create one from the tab or from a song's New playlist dialog, and add songs from any song's menu (Add to playlist).
 - **Transfer in the sidebar**: Spotify import (paste a public playlist link, or pick from your library when signed in to Spotify) is also reachable from the sidebar, not only Settings.
 - **Full backup** (Settings › Advanced): one JSON file holding your settings plus Wrapped history, for moving to another computer.
