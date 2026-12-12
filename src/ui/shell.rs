@@ -698,6 +698,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
     nav(ui, icon::USERS, &jam_label, Page::Jam, p == Page::Jam, &mut go_to);
     nav(ui, icon::SPARKLES, crate::tr!("nav-wrapped"), Page::Wrapped, p == Page::Wrapped, &mut go_to);
     nav(ui, icon::UPLOAD, crate::tr!("nav-transfer"), Page::Transfer, p == Page::Transfer, &mut go_to);
+    nav(ui, icon::MUSIC, crate::tr!("nav-spotify"), Page::Spotify, p == Page::Spotify, &mut go_to);
 
     ui.add_space(14.0);
     let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());

@@ -67,8 +67,8 @@ pub struct Setup {
     cookie_import_open: bool,
     cookie_input: String,
     /// The Spotify catalog search box, and the query its results belong to.
-    search_query: String,
-    search_for: String,
+    pub(super) search_query: String,
+    pub(super) search_for: String,
 }
 
 #[derive(Default, Clone, Copy, PartialEq)]
@@ -80,12 +80,12 @@ enum Tab {
     Missing,
 }
 
-fn spotify_thumbs(art: &Option<String>) -> Vec<Thumb> {
+pub(super) fn spotify_thumbs(art: &Option<String>) -> Vec<Thumb> {
     art.iter().map(|u| Thumb { url: u.clone(), width: 64, height: 64 }).collect()
 }
 
 /// The Spotify logo: a green rounded square with its three arcs.
-fn badge(ui: &Ui, rect: Rect) {
+pub(super) fn badge(ui: &Ui, rect: Rect) {
     ui.painter().rect_filled(rect, rect.width() * 0.27, SPOTIFY);
     let s = rect.width() / 24.0;
     let c = rect.center();
@@ -782,7 +782,7 @@ fn likes_like(e: &Entry) -> bool {
     e.source == Source::Liked || is_likes(&e.name)
 }
 
-fn source_row(ui: &mut Ui, e: &Entry, selected: bool, multiple: bool, accent: Color32) -> bool {
+pub(super) fn source_row(ui: &mut Ui, e: &Entry, selected: bool, multiple: bool, accent: Color32) -> bool {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::click());
     if !ui.is_rect_visible(rect) {
         return false;

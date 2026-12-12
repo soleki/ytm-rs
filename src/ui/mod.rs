@@ -48,6 +48,7 @@ mod volume_wheel;
 pub use titlebar::{custom as custom_titlebar, init as init_titlebar, inset as titlebar_inset, set_hwnd as set_titlebar_hwnd};
 #[cfg(target_os = "macos")]
 pub use titlebar::set_view as set_titlebar_view;
+mod spotifypage;
 mod transfer;
 mod wrapped;
 mod recognize;
@@ -95,6 +96,8 @@ pub enum Page {
     Settings,
     /// Transfer from Spotify.
     Transfer,
+    /// Browse and search Spotify, natively.
+    Spotify,
     /// Listen together.
     Jam,
     /// Listening stats recorded on this device.
@@ -985,6 +988,7 @@ pub struct App {
     /// The Spotify transfer, running on the network runtime.
     transfer: Arc<crate::transfer::Transfer>,
     xfer: transfer::Setup,
+    spotify: spotifypage::State,
     /// Recognize song (Shazam): what it's doing or found.
     recognize: Arc<crate::recognize::Recognizer>,
     /// It paused our playback to listen; play again once it has.
@@ -1547,6 +1551,7 @@ impl App {
             cookie_input: String::new(),
             transfer: transfer_handle,
             xfer: Default::default(),
+            spotify: Default::default(),
             recognize: crate::recognize::Recognizer::new(),
             recognizing: Default::default(),
             jam: Default::default(),

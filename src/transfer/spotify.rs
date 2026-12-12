@@ -60,6 +60,7 @@ impl Track {
     }
 }
 
+#[derive(Clone)]
 pub struct Playlist {
     pub name: String,
     /// The cover, about 64 px (none for Liked Songs).
@@ -266,13 +267,24 @@ impl Client {
     /// usually ends in the error the page shows. Retried on rate limits and server
     /// errors, which Spotify answers in bursts.
     pub async fn search_playlists(&self, query: &str) -> Result<Vec<Entry>> {
+        Ok(search_entries(&self.search_page(query, "playlist").await?))
+    }
+
+    /// Songs matching a catalog search, for playing (matched on YouTube Music) from the
+    /// Spotify page.
+    pub async fn search_tracks(&self, query: &str) -> Result<Vec<Track>> {
+        Ok(search_track_list(&self.search_page(query, "track").await?))
+    }
+
+    /// One `/v1/search` page, retried on rate limits and server errors.
+    async fn search_page(&self, query: &str, ty: &str) -> Result<Value> {
         let mut tries = 0;
         loop {
             tries += 1;
             let resp = self
                 .http
                 .get("https://api.spotify.com/v1/search")
-                .query(&[("q", query), ("type", "playlist"), ("limit", "20")])
+                .query(&[("q", query), ("type", ty), ("limit", "20")])
                 .bearer_auth(&self.access_token)
                 .send()
                 .await;
@@ -288,8 +300,7 @@ impl Client {
                 tokio::time::sleep(std::time::Duration::from_secs(tries)).await;
                 continue;
             }
-            let page: Value = resp.error_for_status()?.json().await?;
-            return Ok(search_entries(&page));
+            return Ok(resp.error_for_status()?.json().await?);
         }
     }
 
@@ -434,6 +445,35 @@ fn search_entries(page: &Value) -> Vec<Entry> {
                 owner: p["owner"]["display_name"].as_str().unwrap_or_default().to_owned(),
                 count: p["tracks"]["total"].as_u64().map(|c| c as usize),
                 art: p["images"].as_array().and_then(|i| i.last()).and_then(|i| i["url"].as_str()).map(str::to_owned),
+            })
+        })
+        .collect()
+}
+
+/// One `/v1/search` page's songs as tracks, skipping holes and nameless items.
+fn search_track_list(page: &Value) -> Vec<Track> {
+    page["tracks"]["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| {
+            let name = t["name"].as_str()?.trim();
+            let artists: Vec<String> = t["artists"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|a| a["name"].as_str().map(str::to_owned))
+                .collect();
+            if name.is_empty() || artists.is_empty() {
+                return None;
+            }
+            Some(Track {
+                name: name.to_owned(),
+                artists,
+                local: false,
+                art: t["album"]["images"].as_array().and_then(|i| i.last()).and_then(|i| i["url"].as_str()).map(str::to_owned),
+                duration: t["duration_ms"].as_u64().map(|ms| ((ms + 500) / 1000) as u32),
+                uri: t["uri"].as_str().map(str::to_owned),
             })
         })
         .collect()
@@ -743,6 +783,22 @@ mod tests {
         assert_eq!(got[0].art.as_deref(), Some("small"));
         assert_eq!(got[1].name, "Bare");
         assert_eq!(got[1].count, None);
+    }
+
+    #[test]
+    fn search_track_list_parses() {
+        let page: Value = serde_json::json!({"tracks": {"items": [
+            {"name": " Song ", "artists": [{"name": "A"}, {"name": "B"}], "album": {"images": [{"url": "big"}, {"url": "small"}]}, "duration_ms": 204500, "uri": "spotify:track:x"},
+            null,
+            {"name": "NoArtist", "artists": []}
+        ]}});
+        let got = search_track_list(&page);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].name, "Song");
+        assert_eq!(got[0].artists, ["A", "B"]);
+        assert_eq!(got[0].art.as_deref(), Some("small"));
+        assert_eq!(got[0].duration, Some(205));
+        assert_eq!(got[0].uri.as_deref(), Some("spotify:track:x"));
     }
 
     #[test]

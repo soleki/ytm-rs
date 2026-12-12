@@ -14,6 +14,7 @@ nav-wrapped = Wrapped
 nav-local-files = Local files
 nav-local-playlists = Local playlists
 nav-transfer = Transfer
+nav-spotify = Spotify
 nav-uploads = Uploads
 nav-listen-together = Listen together
 nav-expand-sidebar = Expand sidebar

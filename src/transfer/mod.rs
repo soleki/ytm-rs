@@ -215,12 +215,27 @@ pub type Lookup = (String, Option<Result<spotify::Entry, String>>);
 /// A Spotify catalog search and what it found (`None` while it runs).
 pub type SearchResults = (String, Option<Result<Vec<spotify::Entry>, String>>);
 
+/// A Spotify song search and what it found (`None` while it runs).
+pub type TrackSearchResults = (String, Option<Result<Vec<spotify::Track>, String>>);
+
+/// One open Spotify playlist (by its source key) and what it holds (`None` while reading).
+pub type SpotifyPlaylist = (String, Option<Result<spotify::Playlist, String>>);
+
+/// Spotify songs matched on YouTube Music, by the key they were resolved under:
+/// one result per song, `None` where no match was found.
+pub type Resolved = (String, Option<Result<Vec<Option<YtTrack>>, String>>);
+
 pub struct Transfer {
     pub job: Mutex<Option<Job>>,
     pub account: Mutex<Account>,
     pub resumable: Mutex<Option<Resumable>>,
     pub lookup: Mutex<Option<Lookup>>,
     pub search: Mutex<Option<SearchResults>>,
+    pub track_search: Mutex<Option<TrackSearchResults>>,
+    /// The Spotify page's open playlist, read once per source.
+    pub spotify_playlist: Mutex<Option<SpotifyPlaylist>>,
+    /// Spotify songs matched for playing or saving, read once per key.
+    pub resolved: Mutex<Option<Resolved>>,
     /// Playlists kept in sync with Spotify, and each as its row shows it.
     links: Mutex<Vec<sync::Link>>,
     rows: Mutex<Vec<sync::Row>>,
@@ -273,6 +288,9 @@ impl Transfer {
             account: Mutex::new(if crate::vault::get(VAULT, data_dir).is_some() { Account::Unknown } else { Account::SignedOut }),
             lookup: Mutex::new(None),
             search: Mutex::new(None),
+            track_search: Mutex::new(None),
+            spotify_playlist: Mutex::new(None),
+            resolved: Mutex::new(None),
             resumable: Mutex::new(None),
             links: Mutex::new(Vec::new()),
             rows: Mutex::new(Vec::new()),
@@ -456,6 +474,105 @@ impl Transfer {
             let mut slot = this.search.lock().unwrap();
             if slot.as_ref().is_some_and(|(q, _)| *q == query) {
                 *slot = Some((query, Some(res)));
+            }
+            drop(slot);
+            this.wake();
+        });
+    }
+
+    /// Search Spotify's catalog for songs (once per query), for the Spotify page.
+    pub fn search_spotify_tracks(self: &Arc<Self>, rt: &crate::backend::Backend, query: &str) {
+        let query = query.trim().to_owned();
+        if query.is_empty() {
+            return;
+        }
+        {
+            let mut slot = self.track_search.lock().unwrap();
+            if slot.as_ref().is_some_and(|(q, _)| *q == query) {
+                return;
+            }
+            *slot = Some((query.clone(), None));
+        }
+        let this = self.clone();
+        rt.spawn(async move {
+            let res = async {
+                let client = spotify::Client::connect(this.cookie().as_deref(), &this.data_dir).await?;
+                client.search_tracks(&query).await
+            }
+            .await
+            .map_err(|e| e.to_string());
+            let mut slot = this.track_search.lock().unwrap();
+            if slot.as_ref().is_some_and(|(q, _)| *q == query) {
+                *slot = Some((query, Some(res)));
+            }
+            drop(slot);
+            this.wake();
+        });
+    }
+
+    /// Read one Spotify playlist (or Liked Songs) for the Spotify page, once per source.
+    pub fn open_spotify_playlist(self: &Arc<Self>, rt: &crate::backend::Backend, source: &Source) {
+        let key = source.key().to_owned();
+        {
+            let mut slot = self.spotify_playlist.lock().unwrap();
+            if slot.as_ref().is_some_and(|(k, _)| *k == key) {
+                return;
+            }
+            *slot = Some((key.clone(), None));
+        }
+        let source = source.clone();
+        let this = self.clone();
+        rt.spawn(async move {
+            let res = async {
+                let client = spotify::Client::connect(this.cookie().as_deref(), &this.data_dir).await?;
+                match &source {
+                    Source::Liked => client.liked(|_, _| {}).await,
+                    Source::Playlist(id) => client.playlist(id, |_, _| {}).await,
+                }
+            }
+            .await
+            .map_err(|e| e.to_string());
+            let mut slot = this.spotify_playlist.lock().unwrap();
+            if slot.as_ref().is_some_and(|(k, _)| *k == key) {
+                *slot = Some((key, Some(res)));
+            }
+            drop(slot);
+            this.wake();
+        });
+    }
+
+    /// Match Spotify songs on YouTube Music (the transfer's own matching), once per key,
+    /// so the Spotify page can play them or save them as a local playlist. A song with
+    /// no match stays `None` in its place.
+    pub fn resolve_spotify(self: &Arc<Self>, rt: &crate::backend::Backend, key: &str, tracks: &[spotify::Track]) {
+        let key = key.trim().to_owned();
+        if key.is_empty() || tracks.is_empty() {
+            return;
+        }
+        {
+            let mut slot = self.resolved.lock().unwrap();
+            if slot.as_ref().is_some_and(|(k, r)| *k == key && (r.is_none() || matches!(r, Some(Ok(_))))) {
+                return;
+            }
+            *slot = Some((key.clone(), None));
+        }
+        let api = rt.api();
+        let tracks = tracks.to_vec();
+        let this = self.clone();
+        rt.spawn(async move {
+            let mut found: Vec<(usize, Option<YtTrack>)> = stream::iter(tracks.into_iter().enumerate())
+                .map(|(i, t)| {
+                    let api = api.clone();
+                    async move { (i, search_song(&api, &t).await.ok().flatten().map(|(yt, _)| yt)) }
+                })
+                .buffer_unordered(8)
+                .collect()
+                .await;
+            found.sort_by_key(|(i, _)| *i);
+            let out: Vec<Option<YtTrack>> = found.into_iter().map(|(_, r)| r).collect();
+            let mut slot = this.resolved.lock().unwrap();
+            if slot.as_ref().is_some_and(|(k, _)| *k == key) {
+                *slot = Some((key, Some(Ok(out))));
             }
             drop(slot);
             this.wake();

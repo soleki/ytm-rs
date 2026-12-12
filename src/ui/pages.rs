@@ -58,6 +58,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
             Page::Library(tab) => library(app, ui, *tab, now),
             Page::Settings => {}
             Page::Transfer => super::transfer::page(app, ui, now),
+            Page::Spotify => super::spotifypage::page(app, ui),
             Page::Jam => super::jam::page(app, ui),
             Page::Wrapped => super::wrapped::page(app, ui),
         }
