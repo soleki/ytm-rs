@@ -13,7 +13,7 @@ use crate::model::{Target, Thumb, Track as YtTrack};
 use crate::theme::{self, icon};
 use crate::transfer::spotify::{Entry, Source, Track};
 use crate::transfer::sync::{Auto, Problem, Row};
-use crate::transfer::{Account, Decision, Dest, Job, Phase, Search, Summary, Transfer, is_likes};
+use crate::transfer::{Account, Decision, Dest, Job, Phase, Premium, Search, Summary, Transfer, is_likes};
 
 /// Spotify's green, for its badge.
 const SPOTIFY: Color32 = Color32::from_rgb(30, 215, 96);
@@ -69,6 +69,9 @@ pub struct Setup {
     /// The Spotify catalog search box, and the query its results belong to.
     pub(super) search_query: String,
     pub(super) search_for: String,
+    /// The playback Client ID box in the Spotify account section.
+    premium_open: bool,
+    premium_client_id: String,
 }
 
 #[derive(Default, Clone, Copy, PartialEq)]
@@ -836,6 +839,7 @@ fn spotify_account_row(app: &mut App, ui: &mut Ui, account: &Account, compact: b
     let xfer = app.transfer.clone();
     let busy = xfer.signing_in.load(Ordering::Relaxed);
     let (mut sign_in, mut sign_out) = (false, false);
+    let (mut premium_in, mut premium_out) = (false, false);
     let (title, desc) = match account {
         Account::SignedIn { name, .. } if compact => (
             if name.is_empty() { crate::tr!("status-signed-in").to_owned() } else { name.clone() },
@@ -851,6 +855,7 @@ fn spotify_account_row(app: &mut App, ui: &mut Ui, account: &Account, compact: b
         Account::Failed(e) => (crate::tr!("transfer-spotify-account").to_owned(), e.clone()),
     };
     let signed_in = matches!(account, Account::SignedIn { .. } | Account::Unknown | Account::Loading);
+    let premium = xfer.premium.lock().unwrap().clone();
     setting_row(ui, &title, Some(&desc), |ui| {
         if busy {
             widgets::loader(ui);
@@ -900,6 +905,56 @@ fn spotify_account_row(app: &mut App, ui: &mut Ui, account: &Account, compact: b
     }
     if sign_in {
         app.start_spotify_sign_in(ui.ctx());
+    }
+    // Direct Spotify playback: its own sign-in (the listener's Spotify app Client ID),
+    // beside the reading sign-in above. Premium plays full songs; a free account is
+    // signed in the same way and Spotify decides what it may play.
+    super::pages::divider(ui);
+    let premium_name = |username: &str| -> String {
+        if username.is_empty() {
+            crate::tr!("nav-spotify").to_owned()
+        } else {
+            username.to_owned()
+        }
+    };
+    let premium_desc = match &premium {
+        Premium::Ready { username, premium: true } => crate::tr!("spotify-playback-premium", name = premium_name(username).as_str()),
+        Premium::Ready { username, premium: false } => crate::tr!("spotify-playback-free", name = premium_name(username).as_str()),
+        Premium::Failed(e) => e.clone(),
+        _ => crate::tr!("spotify-playback-desc").to_owned(),
+    };
+    setting_row(ui, crate::tr!("spotify-playback-title"), Some(&premium_desc), |ui| {
+        match &premium {
+            Premium::SigningIn => {
+                widgets::loader(ui);
+            }
+            Premium::Ready { .. } => {
+                premium_out = pill(ui, crate::tr!("settings-sign-out"), None, false).clicked();
+            }
+            _ => {
+                premium_in = pill(ui, crate::tr!("spotify-playback-sign-in"), None, true).clicked();
+            }
+        }
+    });
+    if premium_in {
+        app.xfer.premium_open = !app.xfer.premium_open;
+    }
+    if premium_out {
+        xfer.sign_out_spotify_playback();
+    }
+    if app.xfer.premium_open && !matches!(premium, Premium::Ready { .. }) {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut app.xfer.premium_client_id)
+                    .hint_text(crate::tr!("spotify-playback-client-id"))
+                    .desired_width(320.0),
+            );
+            if pill(ui, crate::tr!("spotify-playback-sign-in"), None, true).clicked() && !app.xfer.premium_client_id.trim().is_empty() {
+                xfer.sign_in_spotify_playback(&app.backend, &app.xfer.premium_client_id);
+                app.xfer.premium_open = false;
+            }
+        });
     }
     // Spotifast: the standalone Spotify player (MIT, crmne/spotifast) shipped beside this
     // exe in portable builds. It is its own app with its own sign-in; this only opens it.

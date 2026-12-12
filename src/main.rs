@@ -57,6 +57,7 @@ mod shader;
 mod sponsorblock;
 mod stream;
 mod theme;
+mod spotify_player;
 mod transfer;
 mod translate;
 mod tray;

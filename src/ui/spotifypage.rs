@@ -1,8 +1,9 @@
 //! The Spotify page (sidebar › Spotify), modeled on Spotifast (MIT, crmne/spotifast):
 //! browse and search Spotify natively, in this app, with no browser engine. Reading
-//! uses the transfer's Web API client (a free Spotify sign-in is enough); songs play
-//! matched on YouTube Music through the app's own engine, since Spotify's audio needs
-//! Premium. A playlist can also be copied to YouTube Music, or saved as a local one.
+//! uses the transfer's Web API client (a free Spotify sign-in is enough); playing is
+//! Spotify itself, through librespot and the listener's playback sign-in (Settings ›
+//! Connections), so volume, EQ and seeking are the app's own. A playlist can also be
+//! imported to YouTube Music, which searches every song title there.
 
 use egui::{Color32, Rect, RichText, Sense, Ui, pos2, vec2};
 
@@ -13,31 +14,12 @@ use super::{Action, App, Page};
 use crate::model::Track as YtTrack;
 use crate::theme::{self, icon};
 use crate::transfer::spotify::{Source, Track as SpTrack};
-use crate::transfer::{Account, Dest};
+use crate::transfer::{Account, Dest, Premium};
 
-/// The Spotify page's own state: the playlist being read, and a play/save waiting on
-/// its songs being matched on YouTube Music.
+/// The Spotify page's own state: the playlist being read, if any.
 #[derive(Default)]
 pub struct State {
     pub open: Option<Source>,
-    pub resolve_key: Option<String>,
-    pub play_at: Option<usize>,
-    pub shuffle: bool,
-    pub save_local: bool,
-    pub save_name: String,
-}
-
-impl State {
-    fn busy(&self) -> bool {
-        self.resolve_key.is_some() && (self.play_at.is_some() || self.shuffle || self.save_local)
-    }
-
-    fn clear_pending(&mut self) {
-        self.resolve_key = None;
-        self.play_at = None;
-        self.shuffle = false;
-        self.save_local = false;
-    }
 }
 
 fn dim(ui: &mut Ui, text: impl AsRef<str>) {
@@ -51,7 +33,6 @@ fn secs(s: u32) -> String {
 pub fn page(app: &mut App, ui: &mut Ui) {
     let xfer = app.transfer.clone();
     xfer.ensure_account(&app.backend);
-    finish_resolve(app);
     let accent = app.accent_color();
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());
@@ -61,6 +42,12 @@ pub fn page(app: &mut App, ui: &mut Ui) {
     });
     ui.add_space(4.0);
     dim(ui, crate::tr!("spotify-intro"));
+    ui.add_space(6.0);
+    match &*app.transfer.premium.lock().unwrap() {
+        Premium::Ready { premium: true, .. } => dim(ui, crate::tr!("spotify-direct-note")),
+        Premium::Ready { .. } => dim(ui, crate::tr!("spotify-free-note")),
+        _ => dim(ui, crate::tr!("spotify-playback-needed")),
+    }
     ui.add_space(18.0);
     if let Some(source) = app.spotify.open.clone() {
         playlist_page(app, ui, source, accent);
@@ -180,12 +167,7 @@ fn search_card(app: &mut App, ui: &mut Ui, account: &Account, accent: Color32) {
                 ui.add_space(8.0);
                 for t in hits {
                     if track_row(ui, t) {
-                        let key = format!("track:{}", t.uri.as_deref().unwrap_or(""));
-                        app.spotify.resolve_key = Some(key.clone());
-                        app.spotify.play_at = Some(0);
-                        app.spotify.shuffle = false;
-                        app.spotify.save_local = false;
-                        xfer.resolve_spotify(&app.backend, &key, std::slice::from_ref(t));
+                        play_direct(app, std::slice::from_ref(t), 0, false);
                     }
                     ui.add_space(4.0);
                 }
@@ -196,13 +178,6 @@ fn search_card(app: &mut App, ui: &mut Ui, account: &Account, accent: Color32) {
             }
             _ => {}
         }
-        if app.spotify.busy() {
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                loader(ui);
-                dim(ui, crate::tr!("spotify-finding"));
-            });
-        }
         ui.add_space(14.0);
     });
 }
@@ -212,7 +187,6 @@ fn playlist_page(app: &mut App, ui: &mut Ui, source: Source, _accent: Color32) {
     xfer.open_spotify_playlist(&app.backend, &source);
     if pill(ui, crate::tr!("nav-back"), Some(icon::CHEVRON_LEFT), false).clicked() {
         app.spotify.open = None;
-        app.spotify.clear_pending();
         return;
     }
     ui.add_space(14.0);
@@ -243,13 +217,15 @@ fn playlist_page(app: &mut App, ui: &mut Ui, source: Source, _accent: Color32) {
             ui.add_space(14.0);
             ui.horizontal(|ui| {
                 if pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), true).clicked() {
-                    play(app, &key, &pl.tracks, 0, false);
+                    play_direct(app, &pl.tracks, 0, false);
                 }
                 ui.add_space(8.0);
                 if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
-                    play(app, &key, &pl.tracks, 0, true);
+                    play_direct(app, &pl.tracks, 0, true);
                 }
                 ui.add_space(8.0);
+                // The import: every title is searched on YouTube Music and the same
+                // playlist is made there (the Transfer job, with its review step).
                 if app.logged_in && pill(ui, crate::tr!("spotify-copy-to-youtube"), Some(icon::UPLOAD), false).clicked() {
                     let dest = match &source {
                         Source::Liked => Dest::Liked,
@@ -258,31 +234,15 @@ fn playlist_page(app: &mut App, ui: &mut Ui, source: Source, _accent: Color32) {
                     xfer.start(&app.backend, source.clone(), dest, false, false);
                     app.go(Page::Transfer);
                 }
-                ui.add_space(8.0);
-                if pill(ui, crate::tr!("spotify-save-local"), Some(icon::LIST_PLUS), false).clicked() {
-                    app.spotify.resolve_key = Some(key.clone());
-                    app.spotify.save_local = true;
-                    app.spotify.save_name = pl.name.clone();
-                    app.spotify.play_at = None;
-                    app.spotify.shuffle = false;
-                    xfer.resolve_spotify(&app.backend, &key, &pl.tracks);
-                }
             });
             if !app.logged_in {
                 ui.add_space(8.0);
                 dim(ui, crate::tr!("spotify-needs-youtube"));
             }
-            if app.spotify.busy() && app.spotify.resolve_key.as_deref() == Some(key.as_str()) {
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    loader(ui);
-                    dim(ui, crate::tr!("spotify-finding"));
-                });
-            }
             ui.add_space(12.0);
             for (i, t) in pl.tracks.iter().enumerate() {
                 if track_row(ui, t) {
-                    play(app, &key, &pl.tracks, i, false);
+                    play_direct(app, &pl.tracks, i, false);
                 }
                 ui.add_space(4.0);
             }
@@ -299,41 +259,33 @@ fn playlist_page(app: &mut App, ui: &mut Ui, source: Source, _accent: Color32) {
     }
 }
 
-/// Ask for `tracks` matched on YouTube Music, then play them from `at` (or shuffled).
-fn play(app: &mut App, key: &str, tracks: &[SpTrack], at: usize, shuffle: bool) {
-    app.spotify.resolve_key = Some(key.to_owned());
-    app.spotify.play_at = Some(at);
-    app.spotify.shuffle = shuffle;
-    app.spotify.save_local = false;
-    app.transfer.resolve_spotify(&app.backend, key, tracks);
-}
-
-/// A finished match becomes the play (or the local playlist) it was asked for, once.
-fn finish_resolve(app: &mut App) {
-    let Some(key) = app.spotify.resolve_key.clone() else { return };
-    if !app.spotify.busy() {
+/// Play Spotify songs from Spotify itself, from `at` (or shuffled): the queue carries
+/// each song's Spotify URI as its id, and the backend plays those live through
+/// librespot. Signed out for playback, this only says so; to make the same playlist on
+/// YouTube Music instead, use the playlist's Import button.
+fn play_direct(app: &mut App, tracks: &[SpTrack], at: usize, shuffle: bool) {
+    if !matches!(&*app.transfer.premium.lock().unwrap(), Premium::Ready { .. }) {
+        app.toast(crate::tr!("spotify-playback-needed"));
         return;
     }
-    let slot = app.transfer.resolved.lock().unwrap().clone();
-    let Some((_, Some(Ok(list)))) = slot.filter(|(k, _)| *k == key) else { return };
-    let play_at = app.spotify.play_at.take();
-    let shuffle = app.spotify.shuffle;
-    let save = app.spotify.save_local;
-    let name = std::mem::take(&mut app.spotify.save_name);
-    app.spotify.clear_pending();
-    let queue: Vec<YtTrack> = list.iter().filter_map(|o| o.clone()).collect();
+    let queue: Vec<YtTrack> = tracks.iter().filter_map(|t| t.uri.as_ref().map(|uri| synth(t, uri))).collect();
     if queue.is_empty() {
         app.toast(crate::tr!("spotify-none-found"));
         return;
     }
-    if save {
-        let _ = app.local_create(&name, &queue);
-    }
-    if shuffle {
-        app.actions.push(Action::Shuffle(queue));
-    } else if let Some(at) = play_at {
-        let idx = list[..at.min(list.len())].iter().filter(|o| o.is_some()).count().min(queue.len() - 1);
-        app.actions.push(Action::Play(queue, idx));
+    let idx = tracks[..at.min(tracks.len())].iter().filter(|t| t.uri.is_some()).count().min(queue.len() - 1);
+    app.actions.push(if shuffle { Action::Shuffle(queue) } else { Action::Play(queue, idx) });
+}
+
+/// A Spotify song as a queue entry: its URI is the id the live engine plays.
+fn synth(t: &SpTrack, uri: &str) -> YtTrack {
+    YtTrack {
+        id: uri.to_owned(),
+        title: t.name.clone(),
+        artists: t.artists.iter().map(|n| crate::model::Link { name: n.clone(), id: None }).collect(),
+        duration: t.duration,
+        thumbs: spotify_thumbs(&t.art),
+        ..Default::default()
     }
 }
 

@@ -2333,7 +2333,10 @@ impl Backend {
         // actually plays.
         let was_carried = carried.is_some();
         let mut early = EarlyVideo(None);
-        let mut song = match carried {
+        // A Spotify track is itself: no YouTube song version is looked up for it.
+        let mut song = if listed.starts_with("spotify:") {
+            None
+        } else { match carried {
             Some(song) => Some(song),
             None => {
                 let lookup = self.song_version(listed, song_of, PLAY_SONG_WAIT);
@@ -2348,7 +2351,7 @@ impl Backend {
                     }
                 }
             }
-        };
+        } };
         if self.audio.status.wanted_gen.load(Ordering::Relaxed) != generation {
             return Ok(());
         }
@@ -2441,6 +2444,22 @@ impl Backend {
             shared.cancel();
             return Ok(());
         }
+        // A Spotify track plays live from the listener's own account (librespot):
+        // connect the engine here, on this runtime, before the blocking open below.
+        let spotify_engine = if video_id.starts_with("spotify:") {
+            match crate::spotify_player::ensure(&crate::data_dir()).await {
+                Ok(e) => Some(e),
+                Err(e) => {
+                    log::warn!("spotify playback: {e:#}");
+                    let _ = self.tx.send(Resp::PlayError { generation, msg: format!("decode: {e:#}"), offer_backup_at: None });
+                    self.wake();
+                    return Ok(());
+                }
+            }
+        } else {
+            None
+        };
+        let spotify_uri: Option<String> = spotify_engine.as_ref().map(|_| video_id.to_owned());
 
         let audio = self.audio.clone();
         let tx = self.tx.clone();
@@ -2454,6 +2473,9 @@ impl Backend {
         let reopen = (self.clone(), listed.to_owned(), report);
         let report = (report && self.is_logged_in() && reports_plays()).then(|| (self.clone(), video_id.to_owned()));
         let open = move || -> anyhow::Result<crate::audio::TrackDecoder> {
+            if let Some(uri) = &spotify_uri {
+                return stream::TrackDecoder::live(spotify_engine.expect("a live uri has its engine"), uri, at);
+            }
             let mut d = stream::decoder(shared.clone(), seek)?;
             if seek {
                 rodio::Source::try_seek(&mut d, at).map_err(|e| anyhow::anyhow!("seek: {e}"))?;
@@ -2794,6 +2816,12 @@ impl Backend {
 
     /// The saved download, or a stream URL to download from.
     async fn find_stream(&self, video_id: &str) -> anyhow::Result<Found> {
+        // A Spotify track: played live by the librespot engine (start_playback opens it
+        // there); this buffer only satisfies the shared-stream plumbing, and gapless
+        // staging fails softly on it so the next track opens at the handoff.
+        if video_id.starts_with("spotify:") {
+            return Ok(Found::Saved(Shared::from_bytes(vec![0u8; 16], 0, None)));
+        }
         // A song from the listener's own folders (Library › Local files): play its file.
         if let Some(rel) = video_id.strip_prefix("local:") {
             let path = std::path::PathBuf::from(rel);

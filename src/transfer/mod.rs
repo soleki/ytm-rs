@@ -209,6 +209,18 @@ pub struct Resumable {
     pub total: usize,
 }
 
+/// The direct-playback (librespot) sign-in: its own OAuth beside the `sp_dc` reading
+/// sign-in, since playing Spotify audio is granted by the listener's Spotify app.
+#[derive(Clone)]
+pub enum Premium {
+    SignedOut,
+    /// A saved sign-in whose account has not been read yet.
+    Unknown,
+    SigningIn,
+    Ready { username: String, premium: bool },
+    Failed(String),
+}
+
 /// A pasted playlist link and what it turned out to be (`None` while it's looked up).
 pub type Lookup = (String, Option<Result<spotify::Entry, String>>);
 
@@ -221,9 +233,6 @@ pub type TrackSearchResults = (String, Option<Result<Vec<spotify::Track>, String
 /// One open Spotify playlist (by its source key) and what it holds (`None` while reading).
 pub type SpotifyPlaylist = (String, Option<Result<spotify::Playlist, String>>);
 
-/// Spotify songs matched on YouTube Music, by the key they were resolved under:
-/// one result per song, `None` where no match was found.
-pub type Resolved = (String, Option<Result<Vec<Option<YtTrack>>, String>>);
 
 pub struct Transfer {
     pub job: Mutex<Option<Job>>,
@@ -234,8 +243,6 @@ pub struct Transfer {
     pub track_search: Mutex<Option<TrackSearchResults>>,
     /// The Spotify page's open playlist, read once per source.
     pub spotify_playlist: Mutex<Option<SpotifyPlaylist>>,
-    /// Spotify songs matched for playing or saving, read once per key.
-    pub resolved: Mutex<Option<Resolved>>,
     /// Playlists kept in sync with Spotify, and each as its row shows it.
     links: Mutex<Vec<sync::Link>>,
     rows: Mutex<Vec<sync::Row>>,
@@ -248,6 +255,8 @@ pub struct Transfer {
     checking: Mutex<Option<String>>,
     /// Spotify sign-in window open.
     pub signing_in: AtomicBool,
+    /// The direct-playback sign-in (Settings › Connections): who it is and its tier.
+    pub premium: Mutex<Premium>,
     /// Bumped on every sign-in or sign-out, so a slow account read can't undo a newer one.
     account_gen: std::sync::atomic::AtomicU64,
     cancel: AtomicBool,
@@ -290,7 +299,6 @@ impl Transfer {
             search: Mutex::new(None),
             track_search: Mutex::new(None),
             spotify_playlist: Mutex::new(None),
-            resolved: Mutex::new(None),
             resumable: Mutex::new(None),
             links: Mutex::new(Vec::new()),
             rows: Mutex::new(Vec::new()),
@@ -299,6 +307,7 @@ impl Transfer {
             notices: Mutex::new(Vec::new()),
             checking: Mutex::new(None),
             signing_in: AtomicBool::new(false),
+            premium: Mutex::new(if crate::spotify_player::signed_in(data_dir) { Premium::Unknown } else { Premium::SignedOut }),
             account_gen: Default::default(),
             cancel: AtomicBool::new(false),
             pinned: Mutex::new(None),
@@ -541,42 +550,49 @@ impl Transfer {
         });
     }
 
-    /// Match Spotify songs on YouTube Music (the transfer's own matching), once per key,
-    /// so the Spotify page can play them or save them as a local playlist. A song with
-    /// no match stays `None` in its place.
-    pub fn resolve_spotify(self: &Arc<Self>, rt: &crate::backend::Backend, key: &str, tracks: &[spotify::Track]) {
-        let key = key.trim().to_owned();
-        if key.is_empty() || tracks.is_empty() {
+    /// Sign in for direct Spotify playback (Settings › Connections): the browser OAuth
+    /// flow with the listener's own Spotify app Client ID. Blocking by design (it waits
+    /// on the loopback redirect), so it runs off the runtime; the refresh token is
+    /// vaulted for the engine to renew with.
+    pub fn sign_in_spotify_playback(self: &Arc<Self>, rt: &crate::backend::Backend, client_id: &str) {
+        let client_id = client_id.trim().to_owned();
+        if client_id.is_empty() {
             return;
         }
-        {
-            let mut slot = self.resolved.lock().unwrap();
-            if slot.as_ref().is_some_and(|(k, r)| *k == key && (r.is_none() || matches!(r, Some(Ok(_))))) {
-                return;
-            }
-            *slot = Some((key.clone(), None));
-        }
-        let api = rt.api();
-        let tracks = tracks.to_vec();
+        *self.premium.lock().unwrap() = Premium::SigningIn;
+        self.wake();
         let this = self.clone();
+        let dir = self.data_dir.clone();
         rt.spawn(async move {
-            let mut found: Vec<(usize, Option<YtTrack>)> = stream::iter(tracks.into_iter().enumerate())
-                .map(|(i, t)| {
-                    let api = api.clone();
-                    async move { (i, search_song(&api, &t).await.ok().flatten().map(|(yt, _)| yt)) }
-                })
-                .buffer_unordered(8)
-                .collect()
-                .await;
-            found.sort_by_key(|(i, _)| *i);
-            let out: Vec<Option<YtTrack>> = found.into_iter().map(|(_, r)| r).collect();
-            let mut slot = this.resolved.lock().unwrap();
-            if slot.as_ref().is_some_and(|(k, _)| *k == key) {
-                *slot = Some((key, Some(Ok(out))));
-            }
-            drop(slot);
+            let cid = client_id.clone();
+            let res = tokio::task::spawn_blocking(move || crate::spotify_player::sign_in_blocking(&cid)).await;
+            let state = match res {
+                Ok(Ok(token)) => {
+                    let _ = crate::vault::set(crate::spotify_player::VAULT_CLIENT_ID, &dir, client_id.as_bytes());
+                    let _ = crate::vault::set(crate::spotify_player::VAULT_REFRESH, &dir, token.refresh_token.as_bytes());
+                    match crate::spotify_player::account_info(&token.access_token).await {
+                        Ok((username, premium)) => Premium::Ready { username, premium },
+                        Err(e) => {
+                            log::warn!("spotify playback account: {e:#}");
+                            Premium::Ready { username: String::new(), premium: false }
+                        }
+                    }
+                }
+                Ok(Err(e)) => Premium::Failed(e.to_string()),
+                Err(e) => Premium::Failed(e.to_string()),
+            };
+            *this.premium.lock().unwrap() = state;
             this.wake();
         });
+    }
+
+    /// Forget the playback sign-in and stop the engine with it.
+    pub fn sign_out_spotify_playback(&self) {
+        crate::vault::delete(crate::spotify_player::VAULT_CLIENT_ID, &self.data_dir);
+        crate::vault::delete(crate::spotify_player::VAULT_REFRESH, &self.data_dir);
+        crate::spotify_player::shutdown();
+        *self.premium.lock().unwrap() = Premium::SignedOut;
+        self.wake();
     }
 
     pub fn set_paused(&self, paused: bool) {
