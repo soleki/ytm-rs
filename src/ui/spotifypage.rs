@@ -224,13 +224,12 @@ fn playlist_page(app: &mut App, ui: &mut Ui, source: Source, _accent: Color32) {
                     play_direct(app, &pl.tracks, 0, true);
                 }
                 ui.add_space(8.0);
-                // The import: every title is searched on YouTube Music and the same
-                // playlist is made there (the Transfer job, with its review step).
+                // The import: every title is searched on YouTube Music and the songs go
+                // into one new playlist there, always called "Spotify Import" — never
+                // Liked Music, whatever this playlist is called (the Transfer job, with
+                // its review step, does the searching and creating).
                 if app.logged_in && pill(ui, crate::tr!("spotify-copy-to-youtube"), Some(icon::UPLOAD), false).clicked() {
-                    let dest = match &source {
-                        Source::Liked => Dest::Liked,
-                        Source::Playlist(_) => Dest::Playlist(pl.name.clone()),
-                    };
+                    let dest = Dest::Playlist(crate::tr!("spotify-import-name").to_owned());
                     xfer.start(&app.backend, source.clone(), dest, false, false);
                     app.go(Page::Transfer);
                 }

@@ -1401,6 +1401,16 @@ fn review(app: &mut App, ui: &mut Ui) {
             ui.label(RichText::new(title).font(theme::bold(28.0)).color(theme::text()));
             ui.add_space(2.0);
             dim(ui, crate::tr!("transfer-review-intro"));
+            ui.add_space(2.0);
+            // Where the kept songs are going, so the check never reads as filtering
+            // them into some other collection.
+            match &job.dest {
+                Dest::Liked => dim(ui, crate::tr!("transfer-adding-liked")),
+                Dest::Playlist(name) => {
+                    let line = crate::tr!("transfer-dest-playlist", name = name.as_str());
+                    dim(ui, &line);
+                }
+            }
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             finish = pill(ui, crate::tr!("transfer-keep-rest"), None, false).clicked();
