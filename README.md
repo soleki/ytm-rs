@@ -30,12 +30,12 @@
 
 ## Wave fork
 
-This is a personal fork of ytm-rs by [soleki](https://github.com/soleki/ytm-rs), building on the GPL-3.0 upstream above. Added on top of upstream 0.4.1 (this fork is 0.4.4):
+This is a personal fork of ytm-rs by [soleki](https://github.com/soleki/ytm-rs), building on the GPL-3.0 upstream above. Added on top of upstream 0.4.1 (this fork is 0.4.5):
 
 - **Wrapped page** (sidebar): listening stats recorded on this device — total time, plays, finished/skipped, top tracks and artists, listening by hour, and a copyable summary. Works signed out; nothing leaves the computer unless you copy the summary.
 - **Local files** (Library › Local files): folders of your own audio (choose them in Settings › Downloads), tagged and played from disk, no account needed. MP3, M4A, WAV, FLAC, Ogg Vorbis/Opus, AIFF and AAC files play.
 - **Local playlists** (Library › Local playlists): playlists made here, stored on this computer. Create one from the tab or from a song's New playlist dialog, and add songs from any song's menu (Add to playlist).
-- **Transfer in the sidebar**: Spotify import (paste a public playlist link, or pick from your library when signed in to Spotify) is also reachable from the sidebar, not only Settings.
+- **Spotify in Transfer**: search Spotify playlists by name (best signed in to Spotify; a free account works), pick from your library when signed in, or paste a public link — songs are matched and copied into YouTube Music. Transfer is also reachable from the sidebar, not only Settings. Portable builds bundle [Spotifast](https://github.com/crmne/spotifast) (`spotifast.exe`, MIT) beside the app: open it from the Spotify account section for a full Spotify player, whose playback needs Spotify Premium.
 - **Full backup** (Settings › Advanced): one JSON file holding your settings plus Wrapped history, for moving to another computer.
 - **Updates from this fork**: the built-in updater checks `soleki/ytm-rs` releases instead of upstream. Portable builds update from `ytm-rs-portable-<version>.zip` release assets.
 
