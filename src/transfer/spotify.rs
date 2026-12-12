@@ -260,6 +260,39 @@ impl Client {
         Ok(out)
     }
 
+    /// Playlists matching a catalog search, as library entries the transfer can pick.
+    /// The web-player token reads the catalog signed in (any account, free included);
+    /// anonymous tokens are refused or rate-limited at once, so searching signed out
+    /// usually ends in the error the page shows. Retried on rate limits and server
+    /// errors, which Spotify answers in bursts.
+    pub async fn search_playlists(&self, query: &str) -> Result<Vec<Entry>> {
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            let resp = self
+                .http
+                .get("https://api.spotify.com/v1/search")
+                .query(&[("q", query), ("type", "playlist"), ("limit", "20")])
+                .bearer_auth(&self.access_token)
+                .send()
+                .await;
+            let resp = match resp {
+                Ok(r) => r,
+                Err(_) if tries < 3 => {
+                    tokio::time::sleep(std::time::Duration::from_secs(tries)).await;
+                    continue;
+                }
+                Err(e) => return Err(e).with_context(|| "Spotify search failed".to_string()),
+            };
+            if (resp.status() == reqwest::StatusCode::TOO_MANY_REQUESTS || resp.status().is_server_error()) && tries < 3 {
+                tokio::time::sleep(std::time::Duration::from_secs(tries)).await;
+                continue;
+            }
+            let page: Value = resp.error_for_status()?.json().await?;
+            return Ok(search_entries(&page));
+        }
+    }
+
     async fn library(&self) -> Result<Vec<Entry>> {
         let page = |offset: usize| async move {
             let variables = json!({
@@ -385,6 +418,25 @@ fn library_entry(item: &Value) -> Option<Entry> {
         }
         _ => None,
     }
+}
+
+/// One `/v1/search` page's playlists as entries, skipping holes and id-less items.
+fn search_entries(page: &Value) -> Vec<Entry> {
+    page["playlists"]["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| {
+            let (Some(id), Some(name)) = (p["id"].as_str(), p["name"].as_str()) else { return None };
+            Some(Entry {
+                source: Source::Playlist(id.to_owned()),
+                name: name.trim().to_owned(),
+                owner: p["owner"]["display_name"].as_str().unwrap_or_default().to_owned(),
+                count: p["tracks"]["total"].as_u64().map(|c| c as usize),
+                art: p["images"].as_array().and_then(|i| i.last()).and_then(|i| i["url"].as_str()).map(str::to_owned),
+            })
+        })
+        .collect()
 }
 
 /// The smallest image at least 60 px wide (Spotify lists 64, 300 and 640).
@@ -676,6 +728,24 @@ mod tests {
     }
 
     #[test]
+    fn search_entries_parse() {
+        let page: Value = serde_json::json!({"playlists": {"items": [
+            {"id": "37i9dQZF1DXcBWIGoYBM5M", "name": "Top Hits", "owner": {"display_name": "Spotify"}, "tracks": {"total": 50}, "images": [{"url": "big", "width": 640}, {"url": "small", "width": 64}]},
+            null,
+            {"name": "no id"},
+            {"id": "abc", "name": "Bare"}
+        ]}});
+        let got = search_entries(&page);
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0].source, Source::Playlist("37i9dQZF1DXcBWIGoYBM5M".into()));
+        assert_eq!(got[0].owner, "Spotify");
+        assert_eq!(got[0].count, Some(50));
+        assert_eq!(got[0].art.as_deref(), Some("small"));
+        assert_eq!(got[1].name, "Bare");
+        assert_eq!(got[1].count, None);
+    }
+
+    #[test]
     fn id_maps() {
         let js = r#"x={1:"a",2:"b"};y={1:"0123abcd",2:"deadbeef"};"#;
         assert_eq!(chunk_urls(js), vec![format!("{CDN}a.0123abcd.js"), format!("{CDN}b.deadbeef.js")]);
@@ -694,6 +764,19 @@ mod tests {
         assert!(p.tracks[0].art.is_some());
         assert!(p.tracks.iter().all(|t| t.duration.is_some()), "every song has a length");
         assert!(p.tracks.iter().all(|t| t.uri.as_deref().is_some_and(|u| u.starts_with("spotify:track:"))), "every song has its id: {:?}", p.tracks[0].uri);
+    }
+
+    /// Live: catalog search. Anonymous tokens are rate-limited, so this is the signed-in
+    /// path's shape (`cargo test --release -- --ignored search_live --nocapture`).
+    #[tokio::test]
+    #[ignore]
+    async fn search_live() {
+        let dir = std::env::temp_dir().join("ytm-rs-spotify-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let c = Client::connect(None, &dir).await.unwrap();
+        let hits = c.search_playlists("top hits").await.unwrap();
+        println!("{:?}", hits.iter().take(5).map(|e| &e.name).collect::<Vec<_>>());
+        assert!(!hits.is_empty());
     }
 }
 

@@ -212,11 +212,15 @@ pub struct Resumable {
 /// A pasted playlist link and what it turned out to be (`None` while it's looked up).
 pub type Lookup = (String, Option<Result<spotify::Entry, String>>);
 
+/// A Spotify catalog search and what it found (`None` while it runs).
+pub type SearchResults = (String, Option<Result<Vec<spotify::Entry>, String>>);
+
 pub struct Transfer {
     pub job: Mutex<Option<Job>>,
     pub account: Mutex<Account>,
     pub resumable: Mutex<Option<Resumable>>,
     pub lookup: Mutex<Option<Lookup>>,
+    pub search: Mutex<Option<SearchResults>>,
     /// Playlists kept in sync with Spotify, and each as its row shows it.
     links: Mutex<Vec<sync::Link>>,
     rows: Mutex<Vec<sync::Row>>,
@@ -268,6 +272,7 @@ impl Transfer {
             job: Mutex::new(None),
             account: Mutex::new(if crate::vault::get(VAULT, data_dir).is_some() { Account::Unknown } else { Account::SignedOut }),
             lookup: Mutex::new(None),
+            search: Mutex::new(None),
             resumable: Mutex::new(None),
             links: Mutex::new(Vec::new()),
             rows: Mutex::new(Vec::new()),
@@ -419,6 +424,38 @@ impl Transfer {
             let mut slot = this.lookup.lock().unwrap();
             if slot.as_ref().is_some_and(|(l, _)| *l == link) {
                 *slot = Some((link, Some(res)));
+            }
+            drop(slot);
+            this.wake();
+        });
+    }
+
+    /// Search Spotify's catalog for playlists (once per query), for the start screen.
+    /// Signed in when a sign-in is saved (a free account is enough to read the catalog);
+    /// signed out otherwise, which Spotify usually rate-limits.
+    pub fn search_spotify(self: &Arc<Self>, rt: &crate::backend::Backend, query: &str) {
+        let query = query.trim().to_owned();
+        if query.is_empty() {
+            return;
+        }
+        {
+            let mut slot = self.search.lock().unwrap();
+            if slot.as_ref().is_some_and(|(q, _)| *q == query) {
+                return;
+            }
+            *slot = Some((query.clone(), None));
+        }
+        let this = self.clone();
+        rt.spawn(async move {
+            let res = async {
+                let client = spotify::Client::connect(this.cookie().as_deref(), &this.data_dir).await?;
+                client.search_playlists(&query).await
+            }
+            .await
+            .map_err(|e| e.to_string());
+            let mut slot = this.search.lock().unwrap();
+            if slot.as_ref().is_some_and(|(q, _)| *q == query) {
+                *slot = Some((query, Some(res)));
             }
             drop(slot);
             this.wake();

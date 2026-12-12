@@ -66,6 +66,9 @@ pub struct Setup {
     /// Expandable "Paste sp_dc cookie" input in the Spotify account section.
     cookie_import_open: bool,
     cookie_input: String,
+    /// The Spotify catalog search box, and the query its results belong to.
+    search_query: String,
+    search_for: String,
 }
 
 #[derive(Default, Clone, Copy, PartialEq)]
@@ -280,8 +283,10 @@ fn setup(app: &mut App, ui: &mut Ui) {
         xfer.lookup.lock().unwrap().clone().filter(|(l, _)| *l == app.xfer.link.trim())
     };
     let pasted = link_entry.as_ref().and_then(|(_, r)| r.as_ref()?.as_ref().ok().cloned());
+    // Search hits pick like library entries, so they resolve through the same list.
+    let search_hits: Vec<Entry> = xfer.search.lock().unwrap().clone().and_then(|(_, r)| r.and_then(|r| r.ok())).unwrap_or_default();
     let selected: Vec<&Entry> = app.xfer.picked.iter()
-        .filter_map(|source| library.iter().find(|entry| &entry.source == source))
+        .filter_map(|source| library.iter().chain(search_hits.iter()).find(|entry| &entry.source == source))
         .collect();
     let chosen = selected.first().copied().or(pasted.as_ref());
     let batch = selected.len() > 1;
@@ -366,6 +371,68 @@ fn setup(app: &mut App, ui: &mut Ui) {
                         if source_row(ui, e, selected.is_empty(), false, accent) {
                             app.xfer.picked.clear();
                         }
+                    }
+                    None => {}
+                }
+                ui.add_space(14.0);
+                dim(ui, crate::tr!("transfer-search"));
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    let edit = ui.add(
+                        egui::TextEdit::singleline(&mut app.xfer.search_query)
+                            .hint_text(crate::tr!("transfer-search-hint"))
+                            .font(theme::regular(14.0))
+                            .desired_width((ui.available_width() * 0.72).max(120.0)),
+                    );
+                    let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if pill(ui, crate::tr!("transfer-search-button"), None, false).clicked() || enter {
+                        let q = app.xfer.search_query.trim().to_owned();
+                        if !q.is_empty() {
+                            app.xfer.picked.clear();
+                            app.xfer.search_for = q.clone();
+                            xfer.search_spotify(&app.backend, &q);
+                        }
+                    }
+                });
+                if !matches!(account, Account::SignedIn { .. }) {
+                    ui.add_space(4.0);
+                    dim(ui, crate::tr!("transfer-search-sign-in-hint"));
+                }
+                let searched = xfer.search.lock().unwrap().clone().filter(|(q, _)| *q == app.xfer.search_for);
+                match &searched {
+                    Some((_, None)) => {
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            widgets::loader(ui);
+                            dim(ui, crate::tr!("transfer-searching"));
+                        });
+                    }
+                    Some((_, Some(Err(e)))) => {
+                        ui.add_space(8.0);
+                        ui.label(RichText::new(e).font(theme::regular(13.0)).color(theme::RED));
+                    }
+                    Some((_, Some(Ok(hits)))) if hits.is_empty() => {
+                        ui.add_space(8.0);
+                        dim(ui, crate::tr!("transfer-no-results"));
+                    }
+                    Some((_, Some(Ok(hits)))) => {
+                        ui.add_space(8.0);
+                        let row = 64.0 + ui.spacing().item_spacing.y;
+                        let h = row * hits.len().min(5) as f32 - ui.spacing().item_spacing.y;
+                        let gutter = if hits.len() > 5 { ui.spacing().scroll.bar_width + ui.spacing().scroll.bar_outer_margin + 4.0 } else { 0.0 };
+                        egui::ScrollArea::vertical()
+                            .id_salt("xfer-search")
+                            .auto_shrink([false, true])
+                            .min_scrolled_height(h)
+                            .max_height(h)
+                            .show_rows(ui, 64.0, hits.len(), |ui, range| {
+                                ui.set_max_width(ui.available_width() - gutter);
+                                for e in &hits[range] {
+                                    if source_row(ui, e, selected_sources.contains(&e.source), true, accent) {
+                                        toggle_source(&mut app.xfer.picked, &e.source);
+                                    }
+                                }
+                            });
                     }
                     None => {}
                 }
@@ -834,6 +901,28 @@ fn spotify_account_row(app: &mut App, ui: &mut Ui, account: &Account, compact: b
     if sign_in {
         app.start_spotify_sign_in(ui.ctx());
     }
+    // Spotifast: the standalone Spotify player (MIT, crmne/spotifast) shipped beside this
+    // exe in portable builds. It is its own app with its own sign-in; this only opens it.
+    // Builds without the sidecar simply don't show the row.
+    let mut open_spotifast = false;
+    if let Some(path) = spotifast_path() {
+        super::pages::divider(ui);
+        setting_row(ui, crate::tr!("transfer-spotifast"), Some(crate::tr!("transfer-spotifast-desc")), |ui| {
+            open_spotifast = pill(ui, crate::tr!("transfer-spotifast-open"), None, false).clicked();
+        });
+        if open_spotifast {
+            match std::process::Command::new(&path).current_dir(path.parent().unwrap_or(std::path::Path::new("."))).spawn() {
+                Ok(_) => {}
+                Err(e) => app.toast(crate::tr!("transfer-spotifast-failed", error = e.to_string())),
+            }
+        }
+    }
+}
+
+/// `spotifast.exe` beside this exe, when the portable build ships it there.
+fn spotifast_path() -> Option<std::path::PathBuf> {
+    let path = std::env::current_exe().ok()?.parent()?.join("spotifast.exe");
+    path.is_file().then_some(path)
 }
 
 fn destination(app: &mut App, ui: &mut Ui, chosen: Option<&Entry>, accent: Color32) {
